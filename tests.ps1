@@ -16,12 +16,22 @@ function Run-Test($name, $content, $arguments, $expected) {
             [System.Text.Encoding]::ASCII
         )
 
-        & $exe $path @arguments
+        $allArguments = @($path) + $arguments
 
-        if ($LASTEXITCODE -ne 0) {
+        $argumentLine = ($allArguments | ForEach-Object {
+            '"' + $_ + '"'
+        }) -join ' '
+
+        $process = Start-Process `
+            -FilePath $exe `
+            -ArgumentList $argumentLine `
+            -Wait `
+            -PassThru `
+            -NoNewWindow
+
+        if ($process.ExitCode -ne 0) {
             throw "Program returned an error."
         }
-
         $actual = [System.IO.File]::ReadAllText($path)
         $actual = $actual -replace "`r`n", "`n"
 
@@ -47,5 +57,13 @@ Run-Test "Replacement" "Hello!`nHello again!`n" @("-r", "Hello", "Hi") "Hi!`nHi 
 Run-Test "Deletion" "Hello!`nThis is a test.`nThird line.`n" @("-d", "test") "Hello!`nThird line.`n"
 
 Run-Test "No matches" "Hello!`nSecond line.`n" @("-r", "Python", "C") "Hello!`nSecond line.`n"
+
+Run-Test "Empty replacement" "Hello!`nHello again!`n" @("-r", "Hello", "") "!`n again!`n"
+
+Run-Test "Empty lines" "First`n`nThird`n" @("-p", "X") "XFirst`nX`nXThird`n"
+
+Run-Test "Final line without newline" "First`nLast" @("-s", "!") "First!`nLast!"
+
+Run-Test "Empty file" "" @("-p", "X") ""
 
 Write-Host "`nAll tests passed!" -ForegroundColor Green

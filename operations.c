@@ -137,3 +137,71 @@ char *add_suffix(const char *line, const char *suffix)
 
     return result;
 }
+
+
+
+char *read_line(FILE *file, int *error)
+{
+    size_t capacity = 128;
+    size_t length = 0;
+
+    char *line = malloc(capacity);
+
+    if (line == NULL)
+    {
+        *error = 1;
+        return NULL;
+    }
+
+    int ch;
+
+    while ((ch = fgetc(file)) != EOF)
+    {
+        if (length + 2 >= capacity)
+        {
+            if (capacity > SIZE_MAX / 2)
+            {
+                free(line);
+                *error = 1;
+                return NULL;
+            }
+
+            capacity *= 2;
+
+            char *temp = realloc(line, capacity);
+
+            if (temp == NULL)
+            {
+                free(line);
+                *error = 1;
+                return NULL;
+            }
+
+            line = temp;
+        }
+
+        line[length++] = (char)ch;
+
+        if (ch == '\n')
+        {
+            break;
+        }
+    }
+
+    if (ferror(file))
+    {
+        free(line);
+        *error = 1;
+        return NULL;
+    }
+
+    if (length == 0 && ch == EOF)
+    {
+        free(line);
+        return NULL;
+    }
+
+    line[length] = '\0';
+
+    return line;
+}

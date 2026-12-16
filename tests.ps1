@@ -66,4 +66,46 @@ Run-Test "Final line without newline" "First`nLast" @("-s", "!") "First!`nLast!"
 
 Run-Test "Empty file" "" @("-p", "X") ""
 
+function Run-Error-Test($name, $content, $arguments) {
+    $path = Join-Path $env:TEMP "sed_error_$([guid]::NewGuid().ToString('N')).txt"
+
+    try {
+        [System.IO.File]::WriteAllText(
+            $path,
+            $content,
+            [System.Text.Encoding]::ASCII
+        )
+
+        $original = [System.IO.File]::ReadAllBytes($path)
+        $allArguments = @($path) + $arguments
+
+        $argumentLine = ($allArguments | ForEach-Object {
+            '"' + $_ + '"'
+        }) -join ' '
+
+        $process = Start-Process -FilePath $exe -ArgumentList $argumentLine -Wait -PassThru -NoNewWindow
+
+        if ($process.ExitCode -eq 0) {
+            throw "Expected an error, but the program succeeded."
+        }
+
+        $actual = [System.IO.File]::ReadAllBytes($path)
+
+        if ([Convert]::ToBase64String($original) -ne [Convert]::ToBase64String($actual)) {
+            throw "Original file was changed after an error."
+        }
+
+        Write-Host "[OK] $name" -ForegroundColor Green
+    }
+    finally {
+        if (Test-Path $path) {
+            Remove-Item $path
+        }
+    }
+}
+
+Run-Error-Test "Empty replacement pattern preserves file" "Hello!`n" @("-r", "", "New")
+
+Run-Error-Test "Empty deletion pattern preserves file" "Hello!`n" @("-d", "")
+
 Write-Host "`nAll tests passed!" -ForegroundColor Green

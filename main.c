@@ -1,197 +1,198 @@
+#define _POSIX_C_SOURCE 200809L
+
 #include <stdio.h>
-#include <windows.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
+#include <sys/stat.h>
 
 #include "operations.h"
 
+static void print_usage(const char *program)
+{
+    fprintf(stderr,
+        "Использование:\n"
+        "  %s file -r \"old\" \"new\"\n"
+        "  %s file -d \"text\"\n"
+        "  %s file -p \"prefix\"\n"
+        "  %s file -s \"suffix\"\n",
+        program, program, program, program);
+}
+
 int main(int argc, char *argv[])
 {
-    // Проверяем количество аргументов
-    if (argc < 3)
-    {
-        fprintf(stderr, "Ошибка: недостаточно аргументов.\n");
+    if (argc < 3) {
+        print_usage(argv[0]);
         return 1;
     }
 
-    // Проверяем выбранную команду
-    if (strcmp(argv[2], "-r") == 0)
-    {
-        if (argc != 5)
-        {
-            fprintf(stderr, "Ошибка: для команды -r необходимо указать старый и новый текст.\n");
-            return 1;
-        }
-    }
-    else if (strcmp(argv[2], "-d") == 0 || strcmp(argv[2], "-p") == 0 || strcmp(argv[2], "-s") == 0)
-    {
-        if (argc != 4)
-        {
-            fprintf(stderr, "Ошибка: для выбранной команды необходимо указать один текст.\n");
-            return 1;
-        }
-    }
-    else
-    {
-        fprintf(stderr, "Ошибка: неизвестная команда.\n");
-        return 1;
-    }
-    
+    const char *filename = argv[1];
     const char *command = argv[2];
-    const char *first_text = argv[3];
-    const char *second_text = NULL;
 
-    if (strcmp(command, "-r") == 0)
-    {
-        second_text = argv[4];
-    }
+    int expected_argc;
 
-    if ((strcmp(command, "-r") == 0 || strcmp(command, "-d") == 0) && first_text[0] == '\0')
-    {
-        fprintf(stderr, "Ошибка: текст для поиска не может быть пустым.\n");
-
+    if (strcmp(command, "-r") == 0) {
+        expected_argc = 5;
+        if (argc == expected_argc && argv[3][0] == '\0') {
+            fprintf(stderr, "Ошибка: шаблон замены не должен быть пустым.\n");
+            return 1;
+        }
+    } else if (strcmp(command, "-d") == 0) {
+        expected_argc = 4;
+        if (argc == expected_argc && argv[3][0] == '\0') {
+            fprintf(stderr, "Ошибка: текст для удаления не должен быть пустым.\n");
+            return 1;
+        }
+    } else if (strcmp(command, "-p") == 0 ||
+               strcmp(command, "-s") == 0) {
+        expected_argc = 4;
+    } else {
+        fprintf(stderr, "Ошибка: неизвестная команда.\n");
+        print_usage(argv[0]);
         return 1;
     }
 
-    FILE *file = fopen(argv[1], "r");
-
-    if (file == NULL)
-    {
-        fprintf(stderr, "Ошибка: не удалось открыть файл.\n");
+    if (argc != expected_argc) {
+        fprintf(stderr, "Ошибка: неверное количество аргументов.\n");
+        print_usage(argv[0]);
         return 1;
     }
 
-    size_t path_len = strlen(argv[1]);
-    
-    char *temp_path = malloc(path_len + 5);
+    FILE *input = fopen(filename, "rb");
+    if (input == NULL) {
+        perror("Не удалось открыть исходный файл");
+        return 1;
+    }
 
-    if (temp_path == NULL)
-    {
+    struct stat file_info;
+    if (stat(filename, &file_info) != 0) {
+        perror("Не удалось получить информацию о файле");
+        fclose(input);
+        return 1;
+    }
+
+    size_t temp_len = strlen(filename) + sizeof(".tmp.XXXXXX");
+    char *temp_path = malloc(temp_len);
+
+    if (temp_path == NULL) {
         fprintf(stderr, "Ошибка: недостаточно памяти.\n");
-        fclose(file);
+        fclose(input);
         return 1;
     }
 
-    snprintf(temp_path, path_len + 5, "%s.tmp", argv[1]);
+    snprintf(temp_path, temp_len, "%s.tmp.XXXXXX", filename);
 
-    FILE *temp_file = fopen(temp_path, "w");
-
-    if (temp_file == NULL)
-    {
-        fprintf(stderr, "Ошибка: не удалось создать временный файл.\n");
+    int temp_fd = mkstemp(temp_path);
+    if (temp_fd == -1) {
+        perror("Не удалось создать временный файл");
         free(temp_path);
-        fclose(file);
+        fclose(input);
         return 1;
     }
 
+    if (fchmod(temp_fd, file_info.st_mode & 07777) != 0) {
+        perror("Не удалось установить права временного файла");
+        close(temp_fd);
+        unlink(temp_path);
+        free(temp_path);
+        fclose(input);
+        return 1;
+    }
+
+    FILE *output = fdopen(temp_fd, "wb");
+    if (output == NULL) {
+        perror("Не удалось открыть временный файл");
+        close(temp_fd);
+        unlink(temp_path);
+        free(temp_path);
+        fclose(input);
+        return 1;
+    }
+
+    int error = 0;
     int read_error = 0;
+
     char *line;
 
-    int processing_error = 0;
+    while ((line = read_line(input, &read_error)) != NULL) {
+        size_t length = strlen(line);
+        int has_newline = (length > 0 && line[length - 1] == '\n');
 
-    while ((line = read_line(file, &read_error)) != NULL)
-    {
-        size_t len = strlen(line);
-        int has_newline = (len > 0 && line[len - 1] == '\n');
-
-        if (has_newline)
-        {
-            line[len - 1] = '\0';
+        if (has_newline) {
+            line[length - 1] = '\0';
         }
 
-        // Команда -d: удаляем подходящие строки
-        if (strcmp(command, "-d") == 0)
-        {
-            if (delete_line(line, first_text))
-            {
-                free(line);
-                continue;
+        char *result = NULL;
+        int skip_line = 0;
+
+        if (strcmp(command, "-r") == 0) {
+            result = replace_text(line, argv[3], argv[4]);
+        } else if (strcmp(command, "-d") == 0) {
+            skip_line = delete_line(line, argv[3]);
+        } else if (strcmp(command, "-p") == 0) {
+            result = add_prefix(line, argv[3]);
+        } else if (strcmp(command, "-s") == 0) {
+            result = add_suffix(line, argv[3]);
+        }
+
+        if (!skip_line) {
+            if (strcmp(command, "-d") == 0) {
+                result = line;
+            }
+
+            if (result == NULL) {
+                fprintf(stderr, "Ошибка: не удалось обработать строку.\n");
+                error = 1;
+            } else {
+                if (fputs(result, output) == EOF ||
+                    (has_newline && fputc('\n', output) == EOF)) {
+                    perror("Ошибка записи");
+                    error = 1;
+                }
             }
         }
 
-        char *result = line;
-
-        // Команда -r: замена текста
-        if (strcmp(command, "-r") == 0)
-        {
-            result = replace_text(line, first_text, second_text);
-        }
-        // Команда -p: добавление текста в начало
-        else if (strcmp(command, "-p") == 0)
-        {
-            result = add_prefix(line, first_text);
-        }
-        // Команда -s: добавление текста в конец
-        else if (strcmp(command, "-s") == 0)
-        {
-            result = add_suffix(line, first_text);
-        }
-
-        if (result == NULL)
-        {
-            fprintf(stderr, "Ошибка: не удалось обработать строку.\n");
-            free(line);
-            processing_error = 1;
-            break;
-        }
-
-        if (fputs(result, temp_file) == EOF ||
-            (has_newline && fputc('\n', temp_file) == EOF))
-        {
-            fprintf(stderr, "Ошибка: не удалось записать строку.\n");
-            processing_error = 1;
-        }
-
-        if (result != line)
-        {
+        if (strcmp(command, "-d") != 0 &&
+            strcmp(command, "-p") != 0 &&
+            strcmp(command, "-s") != 0) {
+            free(result);
+        } else if (strcmp(command, "-p") == 0 ||
+                   strcmp(command, "-s") == 0) {
             free(result);
         }
 
         free(line);
 
-        if (processing_error)
-        {
+        if (error) {
             break;
         }
     }
 
-    if (read_error)
-    {
-        fprintf(stderr, "Ошибка: не удалось прочитать файл.\n");
-        processing_error = 1;
+    if (read_error) {
+        fprintf(stderr, "Ошибка чтения исходного файла.\n");
+        error = 1;
     }
 
-    if (fclose(file) != 0)
-    {
-        fprintf(stderr, "Ошибка при закрытии исходного файла.\n");
-        processing_error = 1;
+    if (fclose(input) != 0) {
+        perror("Ошибка закрытия исходного файла");
+        error = 1;
     }
 
-    if (fclose(temp_file) != 0)
-    {
-        fprintf(stderr, "Ошибка при закрытии временного файла.\n");
-        processing_error = 1;
+    if (fclose(output) != 0) {
+        perror("Ошибка закрытия временного файла");
+        error = 1;
     }
 
-    if (processing_error)
-    {
-        remove(temp_path);
-        free(temp_path);
-        return 1;
+    if (!error && rename(temp_path, filename) != 0) {
+        perror("Не удалось заменить исходный файл");
+        error = 1;
     }
 
-    // Заменяем исходный файл обработанным
-    if (!MoveFileExA(temp_path, argv[1], MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-    {
-        fprintf(stderr, "Ошибка: не удалось заменить исходный файл. Код: %lu\n",
-                (unsigned long)GetLastError());
-
-        remove(temp_path);
-        free(temp_path);
-        return 1;
+    if (error) {
+        unlink(temp_path);
     }
 
     free(temp_path);
 
-return 0;
+    return error ? 1 : 0;
 }

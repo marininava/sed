@@ -1,5 +1,6 @@
 CC = gcc
-TARGET = sed_simplified.exe
+CFLAGS = -Wall -Wextra -std=c11
+TARGET = sed_simplified
 SOURCES = main.c operations.c
 
 .PHONY: all clean test
@@ -7,10 +8,10 @@ SOURCES = main.c operations.c
 all: $(TARGET)
 
 $(TARGET): $(SOURCES) operations.h
-	$(CC) -Wall -Wextra -std=c11 $(SOURCES) -o $(TARGET)
+	$(CC) $(CFLAGS) $(SOURCES) -o $(TARGET)
 
 clean:
-	powershell -NoProfile -Command "Remove-Item -Force -ErrorAction SilentlyContinue '$(TARGET)', '*.o'"
+	rm -f $(TARGET) *.o
 
 test: all
-	powershell -NoProfile -ExecutionPolicy Bypass -File tests.ps1
+	bash tests.sh

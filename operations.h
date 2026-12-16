@@ -3,7 +3,8 @@
 
 #include <stdio.h>
 
-char *replace_text(const char *line, const char *old_text, const char *new_text);
+char *replace_text(const char *line, const char *old_text,
+                   const char *new_text);
 
 int delete_line(const char *line, const char *text);
 

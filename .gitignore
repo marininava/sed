@@ -53,3 +53,8 @@ dkms.conf
 
 # debug information files
 *.dwo
+# Temporary files
+*.tmp
+
+# Test files
+input.txt
